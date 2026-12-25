@@ -1,0 +1,6 @@
+# 生成的和只在本机的东西，不进仓库
+/build/
+/backup/
+/mod/
+/assets/
+__pycache__/

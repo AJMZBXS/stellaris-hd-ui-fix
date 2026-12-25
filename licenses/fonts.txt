@@ -1,0 +1,44 @@
+Fonts in HD UI Fix
+
+The mod has no font files. It has pictures of letters in gfx/fonts, drawn from these fonts:
+
+  hd_ui_text/notosanscjksc_*      Noto Sans CJK SC Regular and Medium
+  hoi_16mbs                       Noto Sans Regular
+  juralightmedium                 Jura
+  orbitron, orbitron_28           Orbitron Regular
+  malgun_goth_24                  Selawik Regular, by Microsoft (small letters made slightly taller)
+
+Characters that a font does not have, and a few signs of malgun_goth_24 such as @ and ®,
+come from Noto Sans or Noto Sans CJK SC.
+These fonts and the pictures made from them are under the SIL Open Font License 1.1.
+The copyright notices and the licence are in OFL.txt.
+
+One font was traced from the picture of it that comes with the game:
+
+  cg_16b                          Century Gothic, by Monotype
+
+For UI Scaling 1.0, cg_16b, malgun_goth_24, juralightmedium, orbitron and orbitron_28
+keep the pixels of the game's own pictures.
+What comes from the game is not under the licence in OFL.txt.
+
+
+HD UI Fix 里的字体
+
+模组里没有字体文件，只有 gfx/fonts 里的字形图片，是用这些字体画出来的：
+
+  hd_ui_text/notosanscjksc_*      Noto Sans CJK SC Regular 和 Medium
+  hoi_16mbs                       Noto Sans Regular
+  juralightmedium                 Jura
+  orbitron、orbitron_28           Orbitron Regular
+  malgun_goth_24                  Selawik Regular，微软的字体（小写字母略微拉高）
+
+某个字体没有的字符，还有 malgun_goth_24 的 @、® 等几个符号，取自 Noto Sans 或 Noto Sans CJK SC。
+这些字体和用它们画出来的图片都按 SIL Open Font License 1.1 授权，版权声明和许可全文在 OFL.txt。
+
+有一套字体是照游戏自带的图片描的：
+
+  cg_16b                          Century Gothic，Monotype 的字体
+
+缩放是 1.0 时，cg_16b、malgun_goth_24、juralightmedium、orbitron、orbitron_28
+仍是游戏自带图片里的像素。
+来自游戏的部分不在 OFL.txt 的许可之内。

@@ -1,0 +1,17 @@
+namespace = hdt
+
+country_event = {
+	id = hdt.1
+	title = "ACCEPT"
+	desc = "ACCEPT"
+	diplomatic = yes
+	is_triggered_only = yes
+	picture_event_data = {
+		portrait = root
+		planet_background = root
+		graphical_culture = root
+		city_level = root
+		room = personality_hegemonic_imperialists_room
+	}
+	option = { name = OK }
+}
