@@ -1,6 +1,7 @@
 """Drive a background test instance of the game: private cursor / focus for that process only, posted input, window capture.
-usually called through game.py; directly: ghost.py PID "click:x,y;rclick:x,y;move:x,y;key:27;keys:17+70;text:abc;uni:22826,38451;wheel:x,y,n;wait:500;shot:path[,x,y,w,h]" """
-import ctypes as C, ctypes.wintypes as W, struct, sys, os, time, json
+usually called through game.py; directly: ghost.py PID "click:x,y;rclick:x,y;move:x,y;key:27;keys:17+70;text:abc;uni:22826,38451;wheel:x,y,n;wait:500;shot:path[,x,y,w,h]"
+Instead of x,y also @planet, @planet2, @fleet, @ship, @starbase: the entries of the outliner on the right, wherever the save and the other mods put them (layout.py finds them), if they are in sight. """
+import ctypes as C, ctypes.wintypes as W, struct, subprocess, sys, os, re, time, json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from img import save
@@ -10,9 +11,9 @@ k.OpenProcess.restype = P; k.VirtualAllocEx.restype = P
 k.VirtualAllocEx.argtypes = [P, P, C.c_size_t, W.DWORD, W.DWORD]
 k.WriteProcessMemory.argtypes = [P, P, P, C.c_size_t, P]; k.ReadProcessMemory.argtypes = [P, P, P, C.c_size_t, P]
 k.VirtualProtectEx.argtypes = [P, P, C.c_size_t, W.DWORD, P]
-k.K32EnumProcessModulesEx.argtypes = [P, P, W.DWORD, P, W.DWORD]; k.GetExitCodeProcess.argtypes = [P, P]
+k.K32EnumProcessModulesEx.argtypes = [P, P, W.DWORD, P, W.DWORD]; k.GetExitCodeProcess.argtypes = [P, P]; k.GetProcessTimes.argtypes = [P] * 5
 for n in ('ResumeThread', 'SuspendThread'): getattr(k, n).argtypes = [P]
-k.GetThreadContext.argtypes = [P, P]
+k.GetThreadContext.argtypes = k.SetThreadContext.argtypes = [P, P]
 u.PostMessageW.argtypes = [P, W.UINT, C.c_size_t, C.c_ssize_t]; u.SendMessageTimeoutW.argtypes = [P, W.UINT, C.c_size_t, C.c_ssize_t, W.UINT, W.UINT, P]
 u.GetWindowThreadProcessId.argtypes = [P, P]; u.IsWindowVisible.argtypes = [P]; u.GetClientRect.argtypes = [P, P]; u.ClientToScreen.argtypes = [P, P]
 u.GetDC.argtypes = [P]; u.GetDC.restype = P; u.ReleaseDC.argtypes = [P, P]; u.PrintWindow.argtypes = [P, P, W.UINT]
@@ -59,8 +60,16 @@ def park(h):
     if q.left < X - 50: u.SetWindowPos(h, P(1), X, 50, 0, 0, 0x1 | 0x10)      # NOSIZE | NOACTIVATE, bottom of the z-order
 
 
+def ours(pid):
+    """is this process one of the test games? Windows gives old numbers to other programs, even to the player's own game"""
+    h = k.OpenProcess(0x1000, False, pid); b = C.create_unicode_buffer(1024); n = W.DWORD(1024); real = lambda p: os.path.normcase(os.path.realpath(p))      # Windows names the real folder, also when the project is reached through a junction
+    if h: k.QueryFullProcessImageNameW(P(h), 0, b, C.byref(n)); k.CloseHandle(P(h))
+    return bool(b.value) and real(b.value).startswith(real(os.path.join(ROOT, 'build', 'test', 'run')))
+
+
 class Ghost:
     def __init__(s, pid):
+        if not ours(pid): raise OSError('process %d is no test game' % pid)
         s.pid = pid; s.h = k.OpenProcess(0x1F0FFF, False, pid)
         if not s.h: raise OSError('cannot open process')
         m = (P * 1)(); n = W.DWORD(); k.K32EnumProcessModulesEx(s.h, m, C.sizeof(m), C.byref(n), 3); s.base = m[0]
@@ -76,16 +85,26 @@ class Ghost:
         are redirected. So its window is born off-screen, has no taskbar button and never takes the focus."""
         import _winapi, subprocess
         hp, ht, pid, _ = _winapi.CreateProcess(None, cmd, None, None, False, 0x4 | 0x8 | 0x200 | 0x4000, env, cwd, subprocess.STARTUPINFO())      # suspended, no console, own group, below normal priority: the player may be playing
-        s = cls.__new__(cls); s.pid = pid; s.h = hp; s.hwnd = None; info = (C.c_uint64 * 6)(); C.WinDLL('ntdll').NtQueryInformationProcess(P(hp), 0, info, 48, None); s.base = s.q(info[1] + 0x10)
-        pe = struct.unpack('<I', s.read(s.base + 0x3C, 4))[0]; entry = s.base + struct.unpack('<I', s.read(s.base + pe + 40, 4))[0]; was = s.read(entry, 2)
-        if before: before(s)                                 # nothing has run yet, no library is loaded
-        s.write(entry, b'\xEB\xFE', True); k.ResumeThread(ht); buf = C.create_string_buffer(1232 + 16); a = C.addressof(buf) + 15 & ~15; t0 = time.time()      # "jump to itself", once all libraries are loaded
-        while True:
-            time.sleep(.01); k.SuspendThread(ht); C.c_uint32.from_address(a + 0x30).value = 0x100001; k.GetThreadContext(ht, a)
-            if C.c_uint64.from_address(a + 0xF8).value == entry: break
-            if time.time() - t0 > 20: k.TerminateProcess(P(hp), 1); raise SystemExit('the game did not reach its entry point')
-            k.ResumeThread(ht)
-        s.install(); s.write(entry, was, True); json.dump({'mem': s.mem}, open(os.path.join(ROOT, 'build', 'test', 'ghost_%d.json' % pid), 'w')); k.ResumeThread(ht); return s
+        try:
+            s = cls.__new__(cls); s.pid = pid; s.h = hp; s.hwnd = None; info = (C.c_uint64 * 6)(); C.WinDLL('ntdll').NtQueryInformationProcess(P(hp), 0, info, 48, None); s.base = s.q(info[1] + 0x10)
+            pe = struct.unpack('<I', s.read(s.base + 0x3C, 4))[0]; entry = s.base + struct.unpack('<I', s.read(s.base + pe + 40, 4))[0]; was = s.read(entry, 2)
+            if before: before(s)                                 # nothing has run yet, no library is loaded
+            s.write(entry, b'\xEB\xFE', True); k.ResumeThread(ht); buf = C.create_string_buffer(1232 + 16); a = C.addressof(buf) + 15 & ~15; t0 = time.time()      # "jump to itself", once all libraries are loaded
+            while True:
+                time.sleep(.01); k.SuspendThread(ht); C.c_uint32.from_address(a + 0x30).value = 0x100001; k.GetThreadContext(ht, a)
+                if C.c_uint64.from_address(a + 0xF8).value == entry: break
+                if time.time() - t0 > 20: k.TerminateProcess(P(hp), 1); raise SystemExit('the game did not reach its entry point')
+                k.ResumeThread(ht)
+            s.install(); s.write(entry, was, True); C.c_uint64.from_address(a + 0xF8).value = s.alone(entry); k.SetThreadContext(ht, a)
+            json.dump({'mem': s.mem}, open(os.path.join(ROOT, 'build', 'test', 'ghost_%d.json' % pid), 'w')); k.ResumeThread(ht); return s
+        except BaseException: k.TerminateProcess(P(hp), 1); raise            # nobody could stop it later: its number is not written down yet
+
+    def alone(s, entry):
+        """The first thing the game does is to ask Windows to keep hooks of other programs out of it: MSI Afterburner and the like would write their numbers over the pictures. Returns where this begins."""
+        m = k.VirtualAllocEx(s.h, None, 0x1000, 0x3000, 0x40); D = m + 0x80; c = b'\x51\x52\x41\x50\x41\x51\x48\x83\xEC\x28\xB9\6\0\0\0\x41\xB8\4\0\0\0'      # push rcx, rdx, r8, r9; sub rsp, 28h; ecx = 6, r8d = 4
+        for op, at, more in ((b'\x48\x8D\x15', D + 16, b''), (b'\xFF\x15', D, b'\x48\x83\xC4\x28\x41\x59\x41\x58\x5A\x59'), (b'\xFF\x25', D + 8, b'')):      # rdx = flags; SetProcessMitigationPolicy(no extension points); everything back; jmp entry
+            c += op + struct.pack('<i', at - (m + len(c) + len(op) + 4)) + more
+        s.write(m, c); s.write(D, struct.pack('<QQI', C.cast(k.SetProcessMitigationPolicy, P).value, entry, 1)); return m
 
     def alive(s): c = W.DWORD(); return bool(k.GetExitCodeProcess(P(s.h), C.byref(c))) and c.value == 259
 
@@ -95,6 +114,15 @@ class Ghost:
         return b.raw
 
     def q(s, a): return struct.unpack('<Q', s.read(a, 8))[0]
+
+    def at(s, name):
+        """a named place in pixels, looked up once for every game and scale"""
+        t = (C.c_uint64 * 4)(); a = C.addressof(t); k.GetProcessTimes(s.h, a, a + 8, a + 16, a + 24); d = os.path.join(ROOT, 'build', 'test', 'places'); os.makedirs(d, exist_ok=True)
+        f = os.path.join(d, '%d_%d_%.3f.json' % (s.pid, t[0], struct.unpack('<f', s.read(s.q(s.base + 0x339B510) + 0x8C, 4))[0]))
+        if not os.path.exists(f): subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'test', 'layout.py'), '-where', str(s.pid), f], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        w, n = re.match(r'([a-z]+)(\d*)$', name).groups(); r = json.load(open(f))[w]
+        if len(r) < int(n or 1): raise LookupError('no @%s: %d of them are in sight in the outliner' % (name, len(r)))
+        return r[int(n or 1) - 1]
 
     def write(s, a, b, code=False):
         old = W.DWORD()
@@ -130,7 +158,8 @@ class Ghost:
         put('SetWindowPos', real(b'\x41\xB8' + X + b'\x41\xB9\x32\0\0\0\x83\x4C\x24\x38\x10', 2))      # same place, SWP_NOACTIVATE
         put('ShowWindow', real(b'\x85\xD2\x74\x05\xBA\x08\0\0\0', 3))      # SW_SHOWNA unless it hides
         imp = imports(); window = ('CreateWindowExW', 'CreateWindowExA', 'SetWindowPos', 'ShowWindow')
-        s.write(s.mem, bytes(code)); s.write(s.mem + D, struct.pack('<iiQ', 0, 0, s.hwnd or 0)); s.write(s.mem + D + 0x40, b''.join(s.read(s.base + imp[n], 8) for n in window))
+        # the pointer waits over an empty place of the window: outside of it, it would push the map away
+        s.write(s.mem, bytes(code)); s.write(s.mem + D, struct.pack('<iiQ', aside() + 300, 950, s.hwnd or 0)); s.write(s.mem + D + 0x40, b''.join(s.read(s.base + imp[n], 8) for n in window))
         for n, t in dict({n: n for n in window}, SetForegroundWindow='one', SetActiveWindow='one', SetFocus='one', FlashWindowEx='one', ChangeDisplaySettingsExW='zero', GetCursorPos='pos', TrackMouseEvent='one', SetCursorPos='one', ClipCursor='one', GetForegroundWindow='win', GetFocus='win', GetActiveWindow='win', GetAsyncKeyState='key', GetKeyState='key').items():
             s.write(s.base + imp[n], struct.pack('<Q', s.mem + at[t]), True)
 
@@ -189,7 +218,7 @@ class Ghost:
     def run(s, commands):
         G = s
         for c in commands.split(';'):
-            n, _, v = c.strip().partition(':'); a = v.split(',')
+            n, _, v = c.strip().partition(':'); a = G.at(v[1:]) if v[:1] == '@' and n != 'text' else v.split(',')
             if n == 'click': G.click(int(a[0]), int(a[1]))
             elif n == 'rclick': G.click(int(a[0]), int(a[1]), True)
             elif n == 'drag': G.drag(*map(int, a))

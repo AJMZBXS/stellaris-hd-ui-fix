@@ -17,8 +17,8 @@ SCREENS = (3840, 2160), (2560, 1440), (3440, 1440), (3840, 1600), (5120, 2880), 
 
 def page(fnt):
     """-> glyph rectangles (n x 7), directory (n x ENTRY), header"""
-    t = open(fnt, encoding='utf-8').read(); g = np.array(re.findall(r'char id=(\d+) x=(\d+) y=(\d+) width=(\d+) height=(\d+) xoffset=(-?\d+) yoffset=(-?\d+)', t), int); g = g[g[:, 3] > 0]
-    d = np.fromfile(fnt[:-4] + '.dds', '<u4', offset=128, count=H.FIRST + 300 * 300 * H.ENTRY); assert d[0] == int.from_bytes(b'HDT2', 'little'); pitch, cols, rows = int(d[1] >> 16), int(d[2] & 255), int(d[2] >> 8)
+    t = open(fnt, encoding='utf-8').read(); g = np.array(re.findall(r'char i=(\d+) x=(\d+) y=(\d+) w=(\d+) h=(\d+) l=(-?\d+) t=(-?\d+)', t), int); g = g[g[:, 3] > 0]
+    d = H.pixels(next(p for p in (fnt[:-4] + '.dds', fnt[:-4] + '.tga') if os.path.exists(p)), H.FIRST + 300 * 300 * H.ENTRY); assert d[0] == int.from_bytes(b'HDT2', 'little'); pitch, cols, rows = int(d[1] >> 16), int(d[2] & 255), int(d[2] >> 8)
     assert [int(v) for v in re.search(r'scaleW=(\d+) scaleH=(\d+)', t).groups()] == [pitch * cols, pitch * rows]
     n = g[:, 2] // pitch * cols + g[:, 1] // pitch; return g, d[H.FIRST:H.FIRST + (n.max() + 1) * H.ENTRY].reshape(-1, H.ENTRY)[n].astype(np.int64), n, (pitch, cols, rows)
 
@@ -51,7 +51,7 @@ def run(a):
 
 
 if __name__ == '__main__':
-    mod = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'mod', 'hd_ui_text'); lines = int(sys.argv[2]) if len(sys.argv) > 2 else 12; t0 = time.time(); tot, bad = collections.Counter(), []; jobs = []
+    mod = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'build', 'mod'); lines = int(sys.argv[2]) if len(sys.argv) > 2 else 12; t0 = time.time(); tot, bad = collections.Counter(), []; jobs = []
     def arrows(target):      # the settings screen adds .1 again and again
         v = F(1)
         while v < target - .05: v = F(v + F(.1))
@@ -60,6 +60,7 @@ if __name__ == '__main__':
         for s in H.PICTURES:
             if scr[1] / s >= 540: jobs += [(len(jobs) * 7 + z, scr, v) for z, v in enumerate(sorted({s, arrows(s), float(F(s) + F(2e-6))}))]
     files = sorted(f for f in glob.glob(mod + '/gfx/fonts/**/*.fnt', recursive=True))
+    if not files: raise SystemExit('no glyph pages (gfx/fonts/**/*.fnt) in ' + mod)
     with ProcessPoolExecutor(8) as ex:
         for o, b in ex.map(run, [(f, jobs, lines) for f in files]): tot += o; bad += b
     print(len(files), 'pages,', len(jobs), 'screens and scales;', dict(tot), '%.0fs' % (time.time() - t0)); print(*bad[:12], sep='\n'); raise SystemExit(any(tot[k] for k in ('row', 'col', 'cell', 'line', 'soft')))

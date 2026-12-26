@@ -14,6 +14,7 @@
   python tools/hdicons.py smooth     Real-ESRGAN 再做一份：Gemini 没画或画错的用它顶上，纯黑的轮廓也从它取。只做新的
   python tools/hdicons.py keep       检查、校正、压缩，存进 src/icons。只做有变化的；加 all 全部重来，约 4 分钟
 个别画错的：pack 后面写图标名（可以再加一句英文提示），重画，再 keep。检查误判的：keep 后面写图标名，用法见 keep
+Real-ESRGAN 用的是命令行版 realesrgan-ncnn-vulkan，不在源码里：从 https://github.com/xinntao/Real-ESRGAN 的 Releases 下载，解压到 assets/realesrgan，里面要有 realesrgan-ncnn-vulkan.exe 和 models 文件夹
 大张、Gemini 画好的图和索引在 assets/icons，不能删，重画要再花额度。随时能重做的（Real-ESRGAN 的结果、转换出来的 bmp）在 build/ai/icons
 
 以原图为准，keep 里逐条把关，都是进游戏看出来的问题：

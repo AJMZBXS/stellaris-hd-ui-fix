@@ -2,7 +2,11 @@ Fonts in HD UI Fix
 
 The mod has no font files. It has pictures of letters in gfx/fonts, drawn from these fonts:
 
-  hd_ui_text/notosanscjksc_*      Noto Sans CJK SC Regular and Medium
+  hd_ui_text/notosanscjksc_*      Noto Sans CJK SC Regular, Medium and DemiLight
+  hd_ui_text/notosansjp_*         Noto Sans JP Regular and Medium
+  hd_ui_text/notosans_regular_*   Noto Sans Regular
+  hd_ui_text/rounded_mgenplus_*   Rounded Mgen+ 1c medium, made from M+ OUTLINE FONTS and Source Han Sans
+  hd_ui_text/serif_*              Source Han Serif CN Medium, Bold and Heavy (for Dark Blue UI Remake)
   hoi_16mbs                       Noto Sans Regular
   juralightmedium                 Jura
   orbitron, orbitron_28           Orbitron Regular
@@ -13,20 +17,28 @@ come from Noto Sans or Noto Sans CJK SC.
 These fonts and the pictures made from them are under the SIL Open Font License 1.1.
 The copyright notices and the licence are in OFL.txt.
 
-One font was traced from the picture of it that comes with the game:
+Two fonts were traced from a picture that comes with the game (cg_34):
 
-  cg_16b                          Century Gothic, by Monotype
+  cg_16b, cg_34                   Century Gothic, by Monotype
 
-For UI Scaling 1.0, cg_16b, malgun_goth_24, juralightmedium, orbitron and orbitron_28
+For UI Scaling 1.0, cg_16b, cg_34, malgun_goth_24, juralightmedium, orbitron and orbitron_28
 keep the pixels of the game's own pictures.
 What comes from the game is not under the licence in OFL.txt.
+
+The game's own font for Korean titles is ONE Mobile Title, by ONE store. It is not an open-source font,
+so the mod has no pictures of it. These titles are drawn from Noto Sans CJK SC Medium, made wider and bolder,
+with the letter widths, kerning and line height of the game's font.
 
 
 HD UI Fix 里的字体
 
 模组里没有字体文件，只有 gfx/fonts 里的字形图片，是用这些字体画出来的：
 
-  hd_ui_text/notosanscjksc_*      Noto Sans CJK SC Regular 和 Medium
+  hd_ui_text/notosanscjksc_*      Noto Sans CJK SC Regular、Medium 和 DemiLight
+  hd_ui_text/notosansjp_*         Noto Sans JP Regular 和 Medium
+  hd_ui_text/notosans_regular_*   Noto Sans Regular
+  hd_ui_text/rounded_mgenplus_*   Rounded Mgen+ 1c medium，由 M+ OUTLINE FONTS 和 Source Han Sans 合成
+  hd_ui_text/serif_*              Source Han Serif CN（思源宋体）Medium、Bold 和 Heavy，配合深蓝界面用
   hoi_16mbs                       Noto Sans Regular
   juralightmedium                 Jura
   orbitron、orbitron_28           Orbitron Regular
@@ -35,10 +47,13 @@ HD UI Fix 里的字体
 某个字体没有的字符，还有 malgun_goth_24 的 @、® 等几个符号，取自 Noto Sans 或 Noto Sans CJK SC。
 这些字体和用它们画出来的图片都按 SIL Open Font License 1.1 授权，版权声明和许可全文在 OFL.txt。
 
-有一套字体是照游戏自带的图片描的：
+有两套字体是照游戏自带的一张图片（cg_34）描的：
 
-  cg_16b                          Century Gothic，Monotype 的字体
+  cg_16b、cg_34                   Century Gothic，Monotype 的字体
 
-缩放是 1.0 时，cg_16b、malgun_goth_24、juralightmedium、orbitron、orbitron_28
+缩放是 1.0 时，cg_16b、cg_34、malgun_goth_24、juralightmedium、orbitron、orbitron_28
 仍是游戏自带图片里的像素。
 来自游戏的部分不在 OFL.txt 的许可之内。
+
+原版的韩文标题用的是 ONE store 的 ONE Mobile Title。它不是开源字体，所以模组里没有它的图片。
+这些标题改用拉宽、加粗的 Noto Sans CJK SC Medium 来画，字宽、字距和行高照原来的。

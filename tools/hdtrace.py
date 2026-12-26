@@ -2,14 +2,14 @@
 """从位图字体描出矢量轮廓，写成 TTF。
 
 英文正文字体 cg_16b 是 Century Gothic 的 1 倍位图，游戏里没有它的字体文件，但有一张同字形的 34 像素大图 cg_34。
-这里把大图里的每个字还原成"直线 + 曲率变化最小的曲线 + 真正的转角"，要求按面积采样后与原图逐像素相符（误差 0.12 以内）。
+这里把大图里的每个字还原成"直线 + 曲率变化最小的曲线 + 真正的转角"，要求按面积采样后与原图逐像素相符：多数字最差的像素差 .12 上下，差到 ODD 以上的由 hdlatin.py 列出来。
 得到的 TTF 只作中间文件，之后和其他字体一样由 FreeType 微调、光栅化（见 hdlatin.py）。
 
 坐标：像素，y 向下。一条轮廓 = 点列 P + 节点 N，节点把轮廓分段，每段是直线或曲线。"""
 import struct
 
 import numpy as np
-from scipy.ndimage import map_coordinates
+from scipy.ndimage import binary_fill_holes, label, map_coordinates
 from scipy.sparse import coo_matrix, diags, vstack
 from scipy.sparse.linalg import splu
 
@@ -327,12 +327,69 @@ def _fit(A, C, steps, h=.25, lam=3., tol=.12):
     return A, float(E) if np.isfinite(E) else 1e9
 
 
+ODD = .28                                                # 有像素差得比这还多，就是描得不像
+
+
+def error(A, C):
+    """与原图相差最大的那个像素差多少"""
+    return float(np.abs(C - np.abs(cover([p.P for p in A], *C.shape))).max())
+
+
+def _pinholes(C, A):
+    """被墨迹围住的小孔（å ů 的圆圈、¼ 里的 4）只暗了一点，等值线看不见，或者小得被丢掉：各放一个面积相当的小圆，形状由拟合去调"""
+    D = np.max([np.where(binary_fill_holes(C >= t, np.ones((3, 3))), t - C, 0) for t in np.linspace(.55, 1, 10)], 0)      # 比围住它的墨迹暗多少
+    z, n = label(D > .05)
+    outer = area(max(A, key=lambda p: abs(area(p.P))).P)
+    seen = {z[int(y), int(x)] for p in A if area(p.P) * outer < 0 for x, y in p.P}
+    out, t, (y, x) = [], np.linspace(0, 2 * np.pi, 24, endpoint=False), np.mgrid[:C.shape[0], :C.shape[1]] + .5
+    for i in range(1, n + 1):
+        w = np.where(z == i, D, 0)
+        if w.max() >= .25 and i not in seen:
+            s = w.sum()
+            out.append(Path(np.stack([(w * x).sum() / s, (w * y).sum() / s], 0) + np.sqrt(max(s, .6) / np.pi) * np.stack([np.cos(t), np.sin(t)], 1)))
+    return out
+
+
+def _flat(p, C):
+    """两个像素宽的平头（N、И 斜笔的末端）会被描成一个尖角，伸进没有墨迹的行里：在墨迹边缘处切平，一个角变成两个 -> [切过一处的轮廓]"""
+    out, n = [], len(p.P)
+    for i in [i for i, k, _ in p.N if k == CORNER]:
+        Q = np.roll(p.P, -i, 0)
+        x, y = Q[0]
+        col = C[:, max(int(x - 1.5), 0):int(x + 2.5)].max(1)
+        for d in (1, -1):
+            r = int(y)
+            while 0 < r < len(col) - 1 and col[r] < .03 and abs(r - int(y)) < 4:
+                r += d
+            e = r + 1 - col[r] if d == 1 else r + col[r]
+            ok = (Q[:, 1] - e) * d > 0                   # 哪些点在边缘以内
+            if col[r] < .03 or (e - y) * d < .2 or ok[0] or not ok.any():
+                continue
+            a, b = int(np.argmax(ok)), n - 1 - int(np.argmax(ok[::-1]))
+            u, v = (q + (e - q[1]) / (w[1] - q[1]) * (w - q) for q, w in ((Q[b], Q[(b + 1) % n]), (Q[a - 1], Q[a])))
+            top = np.linspace(u, v, max(4, int(np.hypot(*(v - u)) / .25) + 1))
+            N = {0, len(top) - 1} | {len(top) - a + j for j in ((k - i) % n for k, t, _ in p.N if t == CORNER) if a <= j <= b}
+            out.append(_segments(Path(np.vstack([top, Q[a:b + 1]]), [(j, CORNER, CURVE) for j in sorted(N)])))
+    return out
+
+
+def _sharp(p):
+    """曲线段里拐得最急的地方（半径小于 2 像素）也许本来是个角 -> [加上一个角的轮廓]"""
+    ka, out = np.abs(_bend(p.P)[5]), []
+    for q, (_, _, g) in enumerate(p.N):
+        s = p.seg(q)[3:-3]
+        if g == CURVE and len(s) and ka[s].max() > .5:
+            out.append(_segments(Path(p.P, [(i, CORNER, CURVE) for i in sorted({int(s[ka[s].argmax()])} | {i for i, k, _ in p.N if k == CORNER})])))
+    return out
+
+
 def trace(C, h=.25):
     """C = 覆盖率位图，四周至少空 1 像素。返回 [Path]"""
     up = 4
     g = [(np.arange(n * up) + .5) / up - .5 for n in C.shape]
     A = [Path((c + .5) / up).resample(h) for c in contours(map_coordinates(C, np.meshgrid(*g, indexing='ij'), order=3, mode='constant'))]
     A = [p for p in A if abs(area(p.P)) > .5]
+    A, pins = A + [p.resample(h) for p in _pinholes(C, A)], len(A)
     for i in range(24):                                  # 先几乎不加平滑，把转角和直线显出来
         A = _step(A, C, .002, .02, 1.)
         if i % 4 == 3:
@@ -343,7 +400,7 @@ def trace(C, h=.25):
         n, k = len(t), max(2, int(round(.9 / h)))
         top = [i for i in range(n) if t[i] > 28 and t[i] >= t[np.arange(i - k, i + k + 1) % n].max() - 1e-9 and t[i] > t[i - 1]]
         G = [Path(p.P)] + [_segments(Path(p.P, [(i, CORNER, CURVE) for i in top if t[i] > lim])) for lim in (45, 57, 70)]
-        G += [_nodes(p, *z) for z in ((.10, .05, 26), (.08, .04, 30), (.07, .07, 26), (.05, .035, 34), (.12, .08, 26))] if t.max() > 45 else []
+        G += [_nodes(p, *z) for z in ((.10, .05, 26), (.08, .04, 30), (.07, .07, 26), (.05, .035, 34), (.12, .08, 26))] if t.max() > 45 and len(guess) < pins else []
         guess.append(G)
         cand.append(sorted({i for g in G for i, k, _ in g.N if k == CORNER} | set(top)))
     cur = [G[3] for G in guess]
@@ -366,7 +423,70 @@ def trace(C, h=.25):
         if not got or min(got)[0] > now - .02:
             break
         now, q, _, cur[q] = min(got)
-    return _fit(cur, C, 42)[0]
+
+    A, E = _fit(cur, C, 42)
+    if E > 2 * now + 1:                                  # 有几个字（š ş）多拟合几轮反而散了，用挑选时的那一次
+        A = _fit(cur, C, 14)[0]
+    if error(A, C) > ODD:                                # 还是不像：试着切平尖角、补上漏掉的角
+        cur, now = _fit(cur, C, 14)
+        for _ in range(8):
+            got = [(k,) + _fit(cur[:q] + [g] + cur[q + 1:], C, 14)[::-1] for q, p in enumerate(cur) for k, G in ((.1, _flat(p, C)), (-.1, _sharp(p))) for g in G]
+            k, E, B = min(got, key=lambda v: v[1] - v[0], default=(0, 9e9, 0))
+            if E > now + k:                              # 切平只要不变差就收，加角要明显变好
+                break
+            now, cur = E, B
+        A = min([A, cur, _fit(cur, C, 42)[0]], key=lambda v: _fit(v, C, 0)[1])
+    if any(len(_crossed(p.P)) for p in A):
+        A = _untangle(A, C)
+    return A
+
+
+def _crossed(P):
+    """轮廓和自己交叉的地方"""
+    side = lambda O, U, V: (U[..., 0] - O[..., 0]) * (V[..., 1] - O[..., 1]) - (U[..., 1] - O[..., 1]) * (V[..., 0] - O[..., 0])
+    a, b = P[:, None], np.roll(P, -1, 0)[:, None]
+    c, d = a.swapaxes(0, 1), b.swapaxes(0, 1)
+    return P[((side(a, b, c) * side(a, b, d) < 0) & (side(c, d, a) * side(c, d, b) < 0)).any(1)]
+
+
+def _untangle(A, C):
+    """轮廓和自己交叉了：要么是 ю 中间的横杠没了，补上；要么是转角冒出一根小刺（š、ş），挪动或拆开它。都不行就保持原样"""
+    now, best = _fit(A, C, 0)[1], []
+    for q, p in enumerate(A):
+        X, n = _crossed(p.P), len(p.P)
+        if not len(X):
+            continue
+        have = [i for i, k, _ in p.N if k == CORNER]
+        new = [_bar(p, i, j) for i, j in zip(have, have[1:] + have[:1]) if (j - i) % n > n / 2 and np.hypot(*(p.P[i] - p.P[j])) < 1]
+        for i in () if new else [i for i in have if np.hypot(*(X - p.P[i]).T).min() < 3]:
+            for a, b in ((-2, -2), (2, 2), (-4, -4), (4, 4), (-6, -6), (6, 6), (-4, 4), (0, 6), (-6, 0), (-6, 6), (0, 10), (-10, 0), (0, 4), (-4, 0)):
+                v = sorted({j for j in have if j != i} | {(i + a) % n, (i + b) % n})
+                if all(min((j - k) % n, (k - j) % n) > 3 for j in v for k in v if j != k):
+                    new.append(_segments(Path(p.P, [(j, CORNER, CURVE) for j in v])))
+        for g in new:
+            for steps in (14, 42):
+                B, e = _fit(A[:q] + [g] + A[q + 1:], C, steps)
+                if e < now + 1 and not any(len(_crossed(r.P)) for r in B):
+                    best.append((e, len(best), B))
+    return min(best)[2] if best else A
+
+
+def _bar(p, i, j):
+    """转角 i 到 j 是一整个圆圈，两头几乎碰在一起，都在一条竖笔画上（ю）：中间加一根 1 像素长、2 像素高的横杠"""
+    n, m = len(p.P), (p.P[i] + p.P[j]) / 2
+    ring, rest = (p.P[np.arange(a, b if b > a else b + n) % n] for a, b in ((i, j), (j, i)))
+    x = m[0] + np.sign(ring[:, 0].mean() - m[0])
+    ring = ring[np.abs(ring[:, 0] - m[0]) > 1.2]
+    s = np.sign(ring[0, 1] - m[1])                       # 圆圈从横杠的哪一边开始
+    bar = lambda x0, x1, y: np.stack([np.linspace(x0, x1, 5), np.full(5, y)], 1)
+    keep = rest[np.where(np.arange(len(rest)) < len(rest) / 2, s * (rest[:, 1] - m[1]) < -1, s * (rest[:, 1] - m[1]) > 1)]
+    P = [bar(m[0], x, m[1] + s), ring, bar(x, m[0], m[1] - s)[:4], bar(x, m[0], m[1] - s)[4:], keep]
+    o = np.cumsum([0] + [len(v) for v in P])             # o[2]、o[3]：横杠另一边的两个转角
+    P = np.vstack(P)
+    near = lambda k: int(o[3] + np.hypot(*(P[o[3]:] - p.P[k]).T).argmin())
+    N = {near(k): (t, g) for k, t, g in p.N if k not in (i, j) and (k - j) % n < len(rest)}
+    N.update({0: (CORNER, LEVEL), 4: (CORNER, CURVE), int(o[2]): (CORNER, LEVEL), int(o[3]): (CORNER, UPRIGHT)})
+    return Path(P, [(k, *N[k]) for k in sorted(N)])
 
 
 # ------------------------------------------------------------------ 加粗 ----
@@ -395,6 +515,9 @@ def embolden(paths, d):
     sg = 1 if abs(area(big + .01 * _bend(big)[3])) > abs(area(big)) else -1
     out = []
     for p in paths:
+        if abs(area(p.P)) < 3 and area(p.P) * area(big) < 0:       # 小孔不跟着缩小，否则又糊上了
+            out.append(p)
+            continue
         if not p.N:
             out.append(Path(p.P + sg * d * _bend(p.P)[3]))
             continue

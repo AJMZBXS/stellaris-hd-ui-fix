@@ -2,8 +2,9 @@
 """Layout check: compare every view node (windows, buttons, icons, texts) of two running test games by class, place and size, and which windows are shown.
   python tools/test/layout.py A B [MAX] [-clip] [-map] [-text]     A, B = profile name, process id or a saved .pkl
   python tools/test/layout.py -dump A file.pkl             save the state of one game
+  python tools/test/layout.py -where A [file.json]         where to click on the entries of the outliner, in pixels (ghost.py uses it for @planet, @fleet ...)
 Reads the games' memory only. -clip also compares clip rectangles, -map also icons that follow the galaxy map, -text also what the texts say."""
-import collections, ctypes as C, ctypes.wintypes as W, os, pickle, re, struct, subprocess, sys, time
+import collections, ctypes as C, ctypes.wintypes as W, json, os, pickle, re, struct, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import ghost
 from concurrent.futures import ProcessPoolExecutor
 k = C.WinDLL('kernel32'); P = C.c_void_p; k.OpenProcess.restype = P; k.VirtualQueryEx.argtypes = [P, P, P, C.c_size_t]; k.VirtualQueryEx.restype = C.c_size_t; k.ReadProcessMemory.argtypes = [P, P, P, C.c_size_t, P]
@@ -68,16 +69,40 @@ def tree(pid):
         r = []; n = t.q(n + 0x80)
         while n and len(r) < 5000: d = G.read(n, 0x118); r.append((n, d)); n = struct.unpack_from('<Q', d, 0x78)[0]
         return r
-    todo = [(t.gui + 0xC0, '', '')]
+    todo = [(t.gui + 0xC0, '', '', 0, 0)]
     while todo:
-        n, ck, path = todo.pop(); i = 0
+        n, ck, path, X, Y = todo.pop(); i = 0
         for m, d in kids(n):
-            v = struct.unpack_from('<Q', d, 0)[0] - t.D; x, y = struct.unpack_from('<ff', d, 0x60); w, h = struct.unpack_from('<ii', d, 0x10C) if v in (0x1425D54D8, 0x142798598) else (0, 0)
-            if m in own: k = ck + path + '/' + own[m]; seen[k] += 1; k += '#%d' % seen[k] if seen[k] > 1 else ''; out[k] = (v, x, -y, w, h, m, d[0xBB] and struct.unpack_from('<iiii', d, 0xA8), struct.unpack_from('<ff', d, 0x68), text(m, v), shown.get(m)); todo.append((m, k, ''))
-            else: p = path + ('.' if path else ':') + str(i); i += 1; out[ck + p] = (v, x, -y, w, h, m, d[0xBB] and struct.unpack_from('<iiii', d, 0xA8), struct.unpack_from('<ff', d, 0x68), text(m, v), shown.get(m)); todo.append((m, ck, p))
+            v = struct.unpack_from('<Q', d, 0)[0] - t.D; x, y = struct.unpack_from('<ff', d, 0x60); on = X + x, Y - y; w, h = struct.unpack_from('<ii', d, 0x10C) if v in (0x1425D54D8, 0x142798598) else (0, 0)
+            if m in own: k = ck + path + '/' + own[m]; seen[k] += 1; k += '#%d' % seen[k] if seen[k] > 1 else ''; out[k] = (v, x, -y, w, h, m, d[0xBB] and struct.unpack_from('<iiii', d, 0xA8), struct.unpack_from('<ff', d, 0x68), text(m, v), shown.get(m), on); todo.append((m, k, '', *on))
+            else: p = path + ('.' if path else ':') + str(i); i += 1; out[ck + p] = (v, x, -y, w, h, m, d[0xBB] and struct.unpack_from('<iiii', d, 0xA8), struct.unpack_from('<ff', d, 0x68), text(m, v), shown.get(m), on); todo.append((m, ck, p, *on))
     return out
+
+
+OUTLINER = {'planet': 'planet', 'fleet': 'fleet', 'ship': 'fleet_civilian', 'starbase': 'starbase', 'army': 'army', 'situation': 'situations'}
+def where(pid):
+    """a point on every entry of the outliner that is in sight, from top to bottom: near its left upper corner, there it is the same in every interface"""
+    g = ghost.Ghost(pid); k = struct.unpack('<f', g.read(g.q(g.base + 0x339B510) + 0x8C, 4))[0]; out = tree(pid)
+    def seen(key, p):                                    # the list is often longer than its window
+        m = re.match(r'(.*?:outliner_tab_window(#\d+)?)(?=[/:]|$)', key); t = m and out.get(m[1]); return p[9] and t and t[9] and t[10][1] < p[10][1] + 16 < t[10][1] + t[4] - 20
+    return {n: [(round((x + 70) * k), round((y + 16) * k)) for y, x in sorted(p[10][::-1] for key, p in out.items() if seen(key, p) and re.search(r':outliner_member_%s_entry_window(#\d+)?$' % w, key))] for n, w in OUTLINER.items()}
+
+
 if __name__ == '__main__':
-    t0 = time.time(); a, b = [x for x in sys.argv[1:] if x[0] != '-'][:2]; name = lambda x: open(os.path.join(ghost.ROOT, 'build', 'test', x, 'pid.txt')).read() if not x.isdigit() and not x.endswith('.pkl') else x; a, b = name(a), name(b); rest = [x for x in sys.argv[1:] if x[0] != '-'][2:]; N = int(rest[0]) if rest else 60
+    t0 = time.time(); args = [x for x in sys.argv[1:] if x[0] != '-']; name = lambda x: open(os.path.join(ghost.ROOT, 'build', 'test', x, 'pid.txt')).read() if not x.isdigit() and not x.endswith('.pkl') else x
+    if '-where' in sys.argv:
+        r = None; f = args[1] if args[1:] else None
+        for _ in range(8):                               # right after the start the outliner is still being filled: two readings in a row have to agree
+            last = r
+            try: r = where(int(name(args[0])))
+            except (OSError, TypeError): r = None        # something was taken away while it was read
+            if r and r == last and any(r.values()): break
+            time.sleep(.5)
+        if not r: sys.exit('the outliner cannot be read')
+        if f: json.dump(r, open(f + '.new', 'w')); os.replace(f + '.new', f)
+        else: print(*('%s: %s' % x for x in r.items()), sep='\n')
+        sys.exit()
+    a, b = map(name, args[:2]); N = int(args[2]) if args[2:] else 60
     if '-dump' in sys.argv: pickle.dump(tree(int(a)), open(b, 'wb')); sys.exit()
     tmp = os.environ.get('TEMP', '.'); fs = [p if p.endswith('.pkl') else os.path.join(tmp, 'tree_%s.pkl' % p) for p in (a, b)]
     ps = [subprocess.Popen([sys.executable, os.path.abspath(__file__), '-dump', p, f], stdin=subprocess.DEVNULL) for p, f in zip((a, b), fs) if not p.endswith('.pkl')]; assert all(p.wait() == 0 for p in ps)

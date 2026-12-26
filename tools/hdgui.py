@@ -6,13 +6,16 @@
 这里把三件事一起处理：补一个同样大小的底图容器，文字与光标都换算回原来的位置。
 
 行高每种语言都不同，而 .gui 只有一份，所以位置统一按英文的行高算，输入框改用另一组字体名（FONT 前缀）：
-内容与原字体相同，只是各语言的 vertical_offset 里多加一个补偿（见 fonts）。"""
+内容与原字体相同，只是各语言的 vertical_offset 里多加一个补偿（见 fonts）。
+引擎居中时算的是 (框高 - 行高) / 2，零头舍掉，补偿照着取整，就和原版在同一格。例外是俄语、波兰语的 5 个框，高 1 格：框高和英文行高相差奇数的那几个。
+要让它们也对齐得再多一组字体名，所有人每次启动都要多读五万行，不值得。"""
+import math
 import re
 
 # 底图贴图 -> 我们在 zz_hd_ui_text.gfx 里定义的可拉伸精灵
 SPRITES = {'gfx/interface/tiles/small_tiles_dialog.dds': ('GFX_hd_editbox', 4),
            'gfx/interface/tiles/small_tiles_dialog2.dds': ('GFX_hd_editbox2', 4)}
-FONT = 'hd_edit_'
+FONT = 'hd_edit_'                                               # version.dll 靠它认出我们改过的输入框
 # 游戏程序会单独隐藏的输入框（反汇编全部引用后只有这三个）：没有性别的物种没有女性头衔，没有人任职的职位没有人名。
 # 底图容器不会自己跟着隐藏，要靠 version.dll（hdui.cpp 的 follow）。所以这三个写两套：平时是原版画法，有 DLL 才换成新画法。
 KEEP = {'rename_ruler_dialog/editbox_title_female', 'rename_council_position_dialog/editbox_title_female', 'rename_council_position_dialog/editbox'}
@@ -45,14 +48,14 @@ def _vec(b, key, var):
 
 
 def fonts(names, base, over, line):
-    """输入框专用的字体，形式同参数。base[字体] = 基础块，over[字体] = [(语言, 覆盖块)]，line(字体, 语言或 None) = 行高"""
+    """输入框专用的字体，形式同参数。names = patch 收集的 used，base[字体] = 基础块，over[字体] = [(语言, 覆盖块)]，line(字体, 语言或 None) = 行高"""
     b2, o2 = {}, {}
     for n in sorted(names):
         name = lambda b: re.sub(r'(?m)^(\s*name\s*=\s*")%s"' % re.escape(n), lambda m: m.group(1) + FONT + n + '"', b, count=1)
         b2[FONT + n], o2[FONT + n] = name(base[n]), []
         for lang, b in over.get(n, []):
             m = re.search(r'(?m)^\s*vertical_offset\s*=\s*"?(-?\d+)"?[^\r\n]*', b)
-            up = (int(m.group(1)) if m else 0) + round((line(n, lang) - line(n, None)) / 2)         # 正数 = 上移
+            up = (int(m.group(1)) if m else 0) + math.ceil((line(n, lang) - line(n, None)) / 2)     # 正数 = 上移
             b = name(b[:m.start()] + b[m.end():] if m else b)
             i = b.rindex('}')
             o2[FONT + n].append((lang, b[:i].rstrip() + '\n\t\tvertical_offset = "%d"\n\t}' % up))
@@ -60,7 +63,7 @@ def fonts(names, base, over, line):
 
 
 def patch(src, line_height, used=None):
-    """返回 (新文本, 修改的输入框个数)。line_height[字体名] = 英文的行高（排版单位）；used 收集用到的字体名和遇到的 KEEP"""
+    """返回 (新文本, 修改的输入框个数)。line_height[字体名] = 英文的行高（排版单位）；used 收集要另起名字的字体和遇到的 KEEP"""
     var = dict(re.findall(r'(?m)^\s*@(\w+)\s*=\s*"?([\w.-]+)"?', src))
     out, pos, n, seen = [], 0, 0, {}
     for m in re.finditer(r'(?i)(?<![\w])editBoxType\s*=\s*\{', src):
@@ -78,14 +81,17 @@ def patch(src, line_height, used=None):
         font = g('font').group(1)
         font = var[font[1:]] if font.startswith('@') else font
         P, S, B, C = (_vec(bare, k, var) for k in ('position', 'size', 'borderSize', 'cursor'))
+        if not tex:                                                           # 没有底图的，原版本来就从 borderSize 开始，位置不用换算
+            out += [src[pos:m.start()], b[:no.start(1)] + 'yes' + b[no.end(1):]]
+            pos = e
+            n += 1
+            continue
         bx, by = (B[1], B[2]) if B else (0, 0)
-        ty = round((S[2] - line_height[font]) / 2)                            # 原版：按行高垂直居中
+        ty = int((S[2] - line_height[font]) / 2)                              # 原版：按行高垂直居中，零头舍掉
         num = lambda v: '%g' % v
-        ed = [(no.start(1), no.end(1), 'yes'), g('font').span() + ('font = "%s"' % (FONT + font),)]
+        ed = [(no.start(1), no.end(1), 'yes'), g('font').span() + ('font = "%s"' % (FONT + font),), (tex.start(), tex.end(), '')]
         if used is not None:
             used.add(font)
-        if tex:
-            ed.append((tex.start(), tex.end(), ''))
         new_b = 'borderSize = { x = %s y = %s }' % (num(bx), num(ty))
         new_c = 'cursor = { x = %s y = %s }' % (num(C[1] if C else 0), num((C[2] if C else 0) + CARET(by, ty)))
         ed.append((B[0].start(), B[0].end(), new_b) if B else (no.end(1), no.end(1), ' ' + new_b))
@@ -100,7 +106,7 @@ def patch(src, line_height, used=None):
         for i, j, t in sorted(ed, key=lambda q: -q[0]):
             b = b[:i] + t + b[j:]
         out.append(src[pos:m.start()])
-        if tex and name not in SHARED:
+        if name not in SHARED:
             o = g('orientation')
             out.append('containerWindowType = { name = "hd_bg_%s" position = { x = %s y = %s } size = { width = %s height = %s }%s '
                        '%sbackground = { name = "bg" quadTextureSprite = "%s" alwaysTransparent = yes } }%s\n\t\t' % (

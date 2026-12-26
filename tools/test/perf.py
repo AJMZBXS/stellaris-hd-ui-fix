@@ -1,22 +1,25 @@
 # -*- coding: utf-8 -*-
-"""What does the mod cost while playing? Two test games, without and with it, are measured in turns in the same places.
-  python tools/test/perf.py VAN NEW                       the places below (Chinese, 4K at 1.8 or 2560x1440 at 1.2, without UI Overhaul Dynamic)
+"""What does the mod cost while playing? Test games without and with it are measured in the same places.
+  python tools/test/perf.py solo amd VAN OLD NEW          one game at a time: starts each on this card, goes through the places, closes it. 3.5 minutes each. The first one is what the others are compared with
+  python tools/test/perf.py VAN NEW                       two open games in turns, only for a strong card (Chinese, 4K at 1.8 or 2560x1440 at 1.2, without UI Overhaul Dynamic)
   python tools/test/perf.py VAN NEW "name=commands|..."   other places (commands: see ghost.py)
   python tools/test/perf.py VAN NEW speed 20              how fast the time runs at the highest speed: the dates before and after, as a picture
 Before: the same save in both, started with --normal. In settings.txt of both profiles refreshCap=1000 and vsync=no, in pdx_settings.txt vsync enabled=no, or the limit is measured.
-While one game is measured the other one is held, a few seconds at a time, and the order is A B B A, so a busier computer hits both.
+Look at the pictures afterwards: every game must have been in the same system, with the same windows.
+In turns the other game is held, a few seconds at a time, and the order is A B B A, so a busier computer hits both. But it keeps its memory: a small card is up to a fifth slower then.
   fps        frames per second without any limit
   card ms    time the graphics card works on one frame
   main ms    time the main thread of the game needs for one frame; all ms = all its threads together
-Frames are counted where the game hands them over (IDXGISwapChain::Present), in the test games only. The pictures in build/test/perf show what was measured."""
-import ctypes as C, os, struct, sys, time, numpy as np
+Frames are counted where the game hands them over (IDXGISwapChain::Present), in the test games only. build/test/perf: pictures of what was measured, with solo also where the time of a frame went (frame.py diff A.json B.json)."""
+import ctypes as C, os, struct, subprocess, sys, time, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import game, ghost, rescale, soak
 from img import save
 P, U = C.c_void_p, C.c_uint; k, u, nt, pdh = ghost.k, ghost.u, C.WinDLL('ntdll'), C.WinDLL('pdh'); OUT = os.path.join(game.WORK, 'perf')
 k.OpenThread.restype = P; k.GetThreadTimes.argtypes = k.GetProcessTimes.argtypes = [P] * 5; nt.NtSuspendProcess.argtypes = nt.NtResumeProcess.argtypes = [P]
-PLACES = {'system': '', 'planet': 'click:3500,550', 'technology': 'click:24,394', 'policies': 'click:24,254;wait:900;click:404,1257', 'colonies': 'click:24,562', 'ship designer': rescale.VANILLA['ship designer'],
-          'galaxy map': 'key:77;wait:1500', 'galaxy map, far': ';'.join(['wheel:1920,1080,-10;wait:500'] * 3)}
+PLACES = {'system': '', 'planet': 'click:@planet', 'technology': 'click:24,394', 'policies': 'click:24,254;wait:900;click:404,1257', 'colonies': 'click:24,562', 'ship designer': rescale.VANILLA['ship designer'],
+          'galaxy map': 'key:77;wait:2500', 'galaxy map, far': ';'.join(['wheel:1700,1200,-10;wait:500'] * 3)}
 OPEN = ('system', 'galaxy map', 'galaxy map, far')                       # no windows, nothing to close
+BEGIN = 'move:1500,1800;wait:500;' + 'rclick:@planet;wait:1700;' * 3 + 'move:300,1800;wait:4000'      # the pointer away from the edge, where it would scroll the map, then into the system of the first planet
 
 
 def present():
@@ -80,17 +83,42 @@ def turns(a, b, times=2):
         (b if x is a else a).hold(); x.hold(False); yield x
 
 
+def scaled(c, f):
+    """commands with positions of a 4K screen -> for this screen"""
+    return ';'.join('%s:%s' % (n, ','.join([str(round(int(x) * f)) for x in v.split(',')[:2]] + v.split(',')[2:])) if n in ('click', 'rclick', 'move', 'wheel') and v[:1] != '@' else '%s:%s' % (n, v) for n, _, v in (q.partition(':') for q in c.split(';')) if n)
+
+
+def solo(maker, *names):
+    os.makedirs(OUT, exist_ok=True); rows = {}; py = [sys.executable, '-X', 'utf8', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'frame.py')]; told = dict(capture_output=True, text=True, encoding='utf-8', errors='replace')
+    for n in names:
+        if game.running(): raise SystemExit('another test game is open and would slow this one down')
+        r = subprocess.run([*py, 'start', maker, n, '--normal'], **told); print(n, (r.stdout + r.stderr).strip().split('\n')[0], flush=True)
+        try:
+            m = Meter(n, present(), Card()); f = m.g.shot().shape[0] / 2160; m.limit(0); m.g.run(scaled(BEGIN, f))
+            for name, c in PLACES.items():
+                at = os.path.join(OUT, '%s_%s' % (n, name.replace(', ', '_').replace(' ', '_'))); m.g.run(scaled('move:1500,1800;' + c + ';wait:1400;move:300,1800;wait:700', f)); save(at + '.png', m.g.shot()[::2, ::2])
+                v = [m.measure(1) for _ in range(4)]; w = rows[n, name] = np.median(v, 0); r = subprocess.run([*py, n, 'wait:100', '--wait', '1', '--save', at + '.json'], **told)
+                print('  %-16s %6.1f fps  card %6.2f ms, varies by %.2f  main %5.2f ms  all %5.2f ms%s' % (name, *w[:2], np.ptp([x[1] for x in v]), *w[2:4], '' if r.returncode == 0 else '  frame.py: ' + (r.stdout + r.stderr).strip()[-120:]), flush=True)
+                if name not in OPEN: m.g.run('key:27;wait:500')
+        finally: game.stop(n)
+        time.sleep(3)
+    for i, what in ((0, 'fps'), (1, 'card ms')):
+        print('\n%-16s' % what + ''.join('%22s' % n for n in names))
+        for name in PLACES: a = rows[names[0], name][i]; print('%-16s' % name + ''.join('%13.*f %+7.1f%%' % (i + 1, rows[n, name][i], 100 * (rows[n, name][i] / a - 1)) for n in names))
+
+
 def main(van, new, *how):
     os.makedirs(OUT, exist_ok=True); entry = present(); card = Card(); a, b = pair = [Meter(n, entry, card) for n in (van, new)]; h = a.g.shot().shape[0]; f = h / 2160
-    scaled = lambda c: ';'.join('%s:%s' % (n, ','.join([str(round(int(x) * f)) for x in v.split(',')[:2]] + v.split(',')[2:])) if n in ('click', 'move', 'wheel') else '%s:%s' % (n, v) for n, _, v in (q.partition(':') for q in c.split(';')) if n)
     places = dict(x.split('=', 1) for x in how[0].split('|')) if how and '=' in how[0] else PLACES
     try:
         for m in pair: m.limit(0)
         if how and how[0] == 'speed': return speed(a, b, float(how[1]) if len(how) > 1 else 20, f)
+        if places is PLACES:
+            for m, o in ((a, b), (b, a)): o.hold(); m.hold(False); m.g.run(scaled(BEGIN, f))
         print('%-18s %22s %24s %24s %24s' % ('', 'fps', 'card ms', 'main ms', 'all ms')); print('%-18s' % '' + ' %7s %7s %7s' % ('without', 'with', '') * 4)
         for name, c in places.items():
             for m, o in ((a, b), (b, a)):
-                o.hold(); m.hold(False); m.g.run(scaled('move:1500,2000;' + c + ';wait:1600;move:1700,2100;wait:500')); save(os.path.join(OUT, '%s_%s.png' % (name.replace(', ', '_').replace(' ', '_'), m.name)), m.g.shot()[::2, ::2])
+                o.hold(); m.hold(False); m.g.run(scaled('move:1500,1800;' + c + ';wait:1600;move:300,1800;wait:500', f)); save(os.path.join(OUT, '%s_%s.png' % (name.replace(', ', '_').replace(' ', '_'), m.name)), m.g.shot()[::2, ::2])
             r = {a: [], b: []}
             for m in turns(a, b): time.sleep(.35); r[m].append(m.measure(1.4))
             v, w = (np.median(r[m], 0) for m in pair); s = max(np.ptp([x[1] for x in r[m]]) for m in pair)
@@ -109,4 +137,4 @@ def speed(a, b, seconds, f):
     p = os.path.join(OUT, 'speed.png'); save(p, np.concatenate([np.concatenate(rows[m], 1) for m in (a, b)], 0)); print('the dates, first row without, second row with the mod:', p)
 
 
-if __name__ == '__main__': main(*sys.argv[1:]) if len(sys.argv) > 2 else print(__doc__)
+if __name__ == '__main__': solo(*sys.argv[2:]) if sys.argv[1:2] == ['solo'] and len(sys.argv) > 3 else main(*sys.argv[1:]) if len(sys.argv) > 2 else print(__doc__)

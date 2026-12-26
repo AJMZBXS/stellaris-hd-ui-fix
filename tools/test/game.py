@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Test games for this project. They run off-screen with their own profile and never touch the player's files.
   python tools/test/game.py profile NAME [--vanilla] [--mod DIR ...] [--size 3840x2160] [--scale 1.8] [--lang l_english]     make or change a profile (mods in load order)
-  python tools/test/game.py profile NAME --mod build/mod @list.txt --save FILE.sav      also .mod files of the launcher (copied as they are), a text file with one per line, another save
+  python tools/test/game.py profile NAME --mod build/mod "@list.txt" --save FILE.sav      also .mod files of the launcher (copied as they are), a text file with one per line, another save
   python tools/test/game.py start NAME [--dll] [--menu]              start it; returns when the newest save (or the main menu) is up
   python tools/test/game.py start NAME --dll build/native_strict     with another build of the DLL (this one: build_native.py build/native_strict --strict, finds memory used after it was given back)
   python tools/test/game.py start NAME --dll --menu --clash          the same with a pretended other DLL that was first: ours has to stay inactive
@@ -38,7 +38,8 @@ def mirror(dll):
     d = os.path.join(WORK, 'run' + ('_dll' if os.path.basename(dll) == 'native' else '_' + os.path.basename(dll) if dll else '')); os.makedirs(d, exist_ok=True)
     for e in os.scandir(GAME):
         p = os.path.join(d, e.name)
-        if e.is_dir():
+        if e.name.lower() == 'crash_reporter': os.path.isjunction(p) and os.rmdir(p)      # without it a crash opens no window on the screen; the game writes its report itself
+        elif e.is_dir():
             try: os.path.lexists(p) or _winapi.CreateJunction(e.path, p)
             except FileExistsError: pass                     # several games started at once make the same copy
         elif e.name.lower() not in ('console_history.txt', 'imgui.ini', 'version.dll', 'hdui.log'): patiently(refresh, e.path, p)
@@ -70,13 +71,13 @@ def profile(a):
     if a.lang: t = re.sub(r'("language"=\s*\{\s*value=")[^"]*', lambda m: m.group(1) + a.lang, t)
     wr('pdx_settings.txt', t)
     if new or a.vanilla or a.mod:
-        dirs = [] if a.vanilla else a.mod or [os.path.join(ROOT, 'mod', 'hd_ui_text')]; dirs = [x for d in dirs for x in (rd(d[1:]).split('\n') if d[0] == '@' else [d]) if x]
+        dirs = [] if a.vanilla else a.mod or [os.path.join(ROOT, 'build', 'mod')]; dirs = [x for d in dirs for x in (rd(d[1:]).split('\n') if d[0] == '@' else [d]) if x]
         wr('dlc_load.json', json.dumps({'disabled_dlcs': [], 'enabled_mods': ['mod/test_%d.mod' % i for i in range(len(dirs))]}))
         for i, d in enumerate(dirs):
             if d.endswith('.mod'): shutil.copy2(d, os.path.join(u, 'mod', 'test_%d.mod' % i))
             else: wr('mod/test_%d.mod' % i, 'name="Test %d"\npath="%s"\n' % (i, os.path.abspath(d).replace('\\', '/')))
     if new or a.save:                                        # the player's newest save, as a copy
-        s = a.save or max(glob.glob(os.path.join(USER, 'save games', '*', '*.sav')), key=os.path.getmtime); r = os.path.relpath(s, USER); os.makedirs(os.path.dirname(os.path.join(u, r)), exist_ok=True); shutil.copy2(s, os.path.join(u, r))
+        s = a.save or max(glob.glob(os.path.join(USER, 'save games', '*', '*.sav')), key=os.path.getmtime); r = os.path.join('save games', os.path.basename(os.path.dirname(os.path.abspath(s))), os.path.basename(s)); os.makedirs(os.path.dirname(os.path.join(u, r)), exist_ok=True); shutil.copy2(s, os.path.join(u, r))
         wr('continue_game.json', json.dumps({'title': r[:-4].replace('\\', '/'), 'desc': '', 'date': ''}))
     print(u, a.size, a.scale)
 
@@ -94,7 +95,7 @@ def other_dll(s):
 
 def minecraft():
     """is the game Minecraft running (client or server)? Other programs that only use its files do not count: the main class or the window decides"""
-    q = r'''@(Get-CimInstance Win32_Process -Filter "name like 'java%' or name like 'Minecraft%'" | Where-Object { $_.Name -like 'Minecraft.Windows*' -or
+    q = r'''@(Get-CimInstance Win32_Process -Filter "name='java.exe' or name='javaw.exe' or name like 'Minecraft%'" | Where-Object { $_.Name -like 'Minecraft.Windows*' -or
         $_.CommandLine -match '\s(cpw\.mods\.(bootstraplauncher\.BootstrapLauncher|modlauncher\.Launcher)|net\.minecraft\.(client|server|launchwrapper|bundler)\S*|net\.fabricmc\.loader\S*|net\.neoforged\S*(Main|Launcher))(\s|$)|win_args\.txt' -or
         (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue).MainWindowTitle -match 'Minecraft' }).Count'''
     r = subprocess.run(['powershell', '-NoProfile', '-Command', q], capture_output=True, text=True, creationflags=0x08000000)
@@ -112,19 +113,18 @@ def free(quiet=180):
 
 def running():
     """names of the profiles whose test game is alive"""
-    r = []
-    for p in glob.glob(os.path.join(WORK, '*', 'pid.txt')):
-        n = open(p).read().strip()
-        if b'stellaris.exe' in subprocess.run(['tasklist', '/FI', 'PID eq ' + n, '/NH'], capture_output=True, creationflags=0x08000000).stdout: r.append(os.path.basename(os.path.dirname(p)))
-    return r
+    import ghost
+    return [os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(WORK, '*', 'pid.txt')) if (n := open(p).read().strip()).isdigit() and ghost.ours(int(n))]
 
 
 def stop(name):
-    n = pid(name); subprocess.run(['taskkill', '/F', '/PID', str(n)]); j = os.path.join(WORK, 'ghost_%d.json' % n); os.path.exists(j) and os.remove(j)
+    import ghost; n = pid(name)
+    if ghost.ours(n): subprocess.run(['taskkill', '/F', '/PID', str(n)])        # an old number may belong to another program by now
+    j = os.path.join(WORK, 'ghost_%d.json' % n); os.path.exists(j) and os.remove(j)
 
 
 def guard():
-    while not minecraft(): time.sleep(5)
+    while not (minecraft() and (time.sleep(4) or minecraft())): time.sleep(5)      # asked twice: a Java tool that only reads its classes is gone by then
     r = running(); [stop(n) for n in r]; print('Minecraft was started, stopped:', ', '.join(r) or 'nothing was running')
 
 
@@ -135,6 +135,8 @@ def room():
 
 def start(a):
     import ghost
+    if not os.path.exists(os.path.join(WORK, a.name, 'settings.txt')): raise SystemExit('no profile %s: make it first (game.py profile %s)' % (a.name, a.name))
+    if a.name in running(): raise SystemExit('%s is still running: game.py stop %s first' % (a.name, a.name))
     if minecraft(): raise SystemExit('Minecraft is running, and the two games would disturb each other: wait for it (game.py free)')
     if room() < 25: raise SystemExit('only %.0f GB of memory are free: stop another test game first' % room())
     d, u = mirror(a.dll), os.path.join(WORK, a.name); env = dict(os.environ, __COMPAT_LAYER='HighDpiAware')      # the exe has no DPI manifest; without this Windows stretches the picture

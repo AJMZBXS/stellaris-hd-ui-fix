@@ -8,14 +8,14 @@
   - 7：四个小像素一样，R、G、B 的 8 位都是颜色本身。用在平坦的地方。
   - A 小于 8：全透明。R、G、B 写着旁边的颜色，别的着色器做双线性时边缘才不会发黑；我们的着色器不看它。
   - 最前面 4 个像素的低位固定写 MARK，着色器凭它认出这种图标。它们的做法都是 7，所以不影响显示。
-还原后与大图相比，信噪比约 34（18x18 的小图标）到 45 分贝，比另存一份 DXT1 还准，见 docs/engine.md 第 4 节。"""
+还原后和大图几乎一样，比另存一份 DXT1 还准，数字见 docs/engine.md 第 4 节。"""
 import os
 import re
 
 import numpy as np
 
 SHADER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src', 'gfx', 'FX', 'hd_sprite.fxh')
-NEAR = (-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1)             # (行, 列)，和 HD_NEAR 一致
+NEAR = (-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1)             # (行, 列)，和着色器的 HdNear 一致
 MARK = 0x0E5, 0x13A, 0x1C6, 0x059                                                # 前 4 个像素的 R、G、B 低位（各 9 位），和 HD_MARK 一致
 
 
@@ -51,7 +51,7 @@ def mark(o):
 
 
 def decode(o, L):
-    """encode 的反过程，和着色器的 HdHidden 一样：字节 -> 预乘的大图"""
+    """encode 的反过程，和着色器的 HdParts 一样：字节 -> 预乘的大图"""
     H, W = o.shape[:2]; B = base(o); mode = o[..., 3] & 7; v = o.astype(int); s = L[(v[..., 0] & 7) + (v[..., 1] & 7) * 8 + (v[..., 2] & 7) * 64]; y, x = np.indices((H, W)); r = np.repeat(B[:, :, None], 4, 2)
     for i, (dy, dx) in enumerate(NEAR): k = mode == i; n = B[np.clip(y + dy, 0, H - 1), np.clip(x + dx, 0, W - 1)]; r[k] = np.clip(B[k][:, None] + s[k][..., None] * (B - n)[k][:, None], 0, 1)
     k = mode == 7; r[k, :, :3] = (o[k][:, :3] / np.float32(255) * B[k][:, 3:])[:, None]; r[B[..., 3] == 0] = 0; return r.reshape(H, W, 2, 2, 4).transpose(0, 2, 1, 3, 4).reshape(2 * H, 2 * W, 4)

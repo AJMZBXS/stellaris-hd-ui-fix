@@ -2,10 +2,11 @@ Shaders in HD UI Fix
 
   gfx/FX/hd_sprite.fxh    written for this mod
   gfx/FX/text.fxh         the game's own file, extended for this mod
+  gfx/FX/*.shader         the game's own files with small changes
 
-The parts written for this mod are under the MIT licence. The parts of text.fxh that
-come from the game belong to Paradox Interactive.
-In both files, the code that enlarges slanted edges is adapted from EASU, a part of
+The parts written for this mod are under the MIT licence. Everything in text.fxh and
+the .shader files that comes from the game belongs to Paradox Interactive.
+In both .fxh files, the code that enlarges slanted edges is adapted from EASU, a part of
 AMD FidelityFX Super Resolution 1 (https://github.com/GPUOpen-Effects/FidelityFX-FSR).
 AMD's copyright notice and licence are below.
 
@@ -14,9 +15,10 @@ HD UI Fix 里的着色器
 
   gfx/FX/hd_sprite.fxh    为这个模组写的
   gfx/FX/text.fxh         在游戏自带的文件上加了这个模组的内容
+  gfx/FX/*.shader         游戏自带的文件，只改了几处
 
-为这个模组写的部分按 MIT 许可证授权。text.fxh 里来自游戏的部分归 Paradox Interactive 所有。
-两个文件里放大斜边的代码，改自 AMD FidelityFX Super Resolution 1 里的 EASU
+为这个模组写的部分按 MIT 许可证授权。text.fxh 和 .shader 里来自游戏的部分归 Paradox Interactive 所有。
+两个 .fxh 里放大斜边的代码，改自 AMD FidelityFX Super Resolution 1 里的 EASU
 （https://github.com/GPUOpen-Effects/FidelityFX-FSR）。
 下面是 AMD 的版权声明和许可证。
 

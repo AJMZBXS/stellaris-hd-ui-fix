@@ -3,7 +3,8 @@
   python tools/test/conflicts.py [MOD_FOLDER]        our build, default build/mod
 Three ways to collide:
   files    the same path: the game takes the file of the mod that is loaded last
-  names    a font or a sprite with the same name in a .gfx file: the file whose path sorts last wins, whatever the load order of the mods
+  names    a font or a sprite with the same name in a .gfx file: the file whose path sorts last wins, whatever the load order of the mods.
+           Fonts of one language (bitmapfont_override) are added to the last bitmapfont of that name, and there the first one that fits wins
   shaders  a mod with its own copy of a shader that draws text or icons: our font pages are not pictures, an old copy shows them as noise
 For each mod it says what is lost on which side when ours is loaded first (as the readme asks for) and when it is loaded last."""
 import collections, os, re, sys
@@ -35,6 +36,14 @@ def names(fs):
     return r
 
 
+def winner(mine, theirs):
+    base = lang = None
+    for r, k, who in sorted([(r, k, 'ours') for k, r in mine] + [(r, k, 'theirs') for k, r in theirs]):
+        if k == 'bitmapfont_override': lang = lang or who
+        else: base, lang = who, None                                      # a new definition starts without the languages of the old one
+    return lang or base
+
+
 def title(d):
     p = os.path.join(d, 'descriptor.mod'); m = re.search(r'(?m)^\s*name\s*=\s*"(.*)"', open(p, encoding='utf-8-sig', errors='replace').read()) if os.path.exists(p) else None
     return m.group(1) if m else os.path.basename(d)
@@ -60,11 +69,11 @@ def main(ours):
         b = names(f); wins = collections.defaultdict(list)
         for n in set(an) & set(b):
             if any(r in a for _, r in b[n]): continue                      # the same file: already said
-            last = max(b[n], key=lambda x: x[1]); mine = max(an[n], key=lambda x: x[1]); wins['ours' if mine[1] > last[1] else 'theirs', last[0], last[1]].append(n)
+            last = max(b[n], key=lambda x: x[1]); wins[winner(an[n], b[n]), last[0], last[1]].append(n)
         for (w, k, r), n in sorted(wins.items()): out.append('names    %s: %d x %s, %s win: %s' % (r, len(n), k, w, ', '.join(sorted(n)[:6]) + (' ...' if len(n) > 6 else '')))
         if not out: quiet += 1; continue
         print('\n%s  %s' % (ident, title(d))); print('\n'.join('   ' + o for o in out[:40])); len(out) > 40 and print('   ... %d more' % (len(out) - 40))
     print('\n%d mods share nothing with ours' % quiet)
 
 
-if __name__ == '__main__': main(os.path.join(ROOT, sys.argv[1] if len(sys.argv) > 1 else 'build/mod'))
+if __name__ == '__main__': sys.stdout.reconfigure(encoding='utf-8'); main(os.path.join(ROOT, sys.argv[1] if len(sys.argv) > 1 else 'build/mod'))      # names of mods may have any letters

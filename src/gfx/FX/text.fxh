@@ -64,6 +64,12 @@ Code
 		return int4( _Font_._Texture.Load( int3( n & 4095, n >> 12, 0 ) ).bgra * 255.0 + 0.5 );
 	}
 
+	uint HdFontBits( in sampler2D _Font_, int n )
+	{
+		uint4 w = uint4( HdFontWord( _Font_, n ) );
+		return w.x | w.y << 8 | w.z << 16 | w.w << 24;
+	}
+
 	// One pixel of a picture. Kind 0: coverage; 1: coverage of the glyph and the dark glow around it; 2: finished colour, premultiplied
 	float4 HdFontPixel( in sampler2D _Font_, int nKind, int nFirst, int2 vSize, int2 p )
 	{
@@ -96,47 +102,46 @@ Code
 		return float4( ( vLight * c.x / max( vAlpha, 0.0001 ) ).xxx, vAlpha );
 	}
 
-	bool HdFontSample( in sampler2D _Font_, float2 vUV, float2 vPos, float2 vReal, out float4 vResult )
+	// vDx, vDy: change of vUV to the next pixel. False if the texture is no page of ours
+	bool HdFontSample( in sampler2D _Font_, float2 vUV, float2 vDx, float2 vDy, float2 vPos, float2 vReal, out float4 vResult )
 	{
 		vResult = float4( 0, 0, 0, 0 );
-		float2 vDx = ddx( vUV );
-		float2 vDy = ddy( vUV );
 		int4 vMagic = HdFontWord( _Font_, 0 );
-		if ( vMagic.x + vMagic.y * 256 + vMagic.z * 65536 != HD_FONT_MAGIC || vMagic.w != 50 )
-			return false;
-
 		int4 vHead = HdFontWord( _Font_, 1 );		// kind, brightness of the glyphs, units per cell
 		int4 vGrid = HdFontWord( _Font_, 2 );		// columns, rows
+		[branch] if ( vMagic.x + vMagic.y * 256 + vMagic.z * 65536 != HD_FONT_MAGIC || vMagic.w != 50 )
+			return false;
+
 		int nKind = vHead.x;
 		float vLight = float( vHead.y ) / 255.0;
 		float vPitch = float( vHead.z );
 		float2 vPage = float2( vGrid.xy ) * vPitch;			// size of the page in layout units
 		int2 vCell = int2( floor( vUV * float2( vGrid.xy ) + 0.004 ) );		// a pixel exactly on the left edge must not slip into the cell before
 		int nEntry = HD_FONT_FIRST + HD_FONT_ENTRY * ( vCell.y * vGrid.x + vCell.x );
-		int4 vRect = HdFontWord( _Font_, nEntry );
-		float2 vPen = vUV * vPage - float2( vCell ) * vPitch + float2( vRect.x - 128, 128 - vRect.y );		// units from the pen, down from the baseline
-
 		vDx *= vPage;										// units per pixel
 		vDy *= vPage;
 		float2 vRate = max( float2( length( vDx ), length( vDy ) ), 0.00001 );
 		float vStep = round( ( vReal.x + vReal.y ) * 5.0 ) * 0.1;
 		float2 vOff = abs( vReal - vStep ) / 0.0025 + abs( vReal * vRate - 1.0 ) * ( vStep / 0.01 );
 		int nStep = int( vStep * 10.0 + 0.5 );
-		bool bExact = abs( vDx.y ) + abs( vDy.x ) < 0.002 * vRate.x && max( vOff.x, vOff.y ) < vStep && ( nStep == 30 || ( nStep >= 10 && nStep <= 20 ) );
+		bool bStraight = abs( vDx.y ) + abs( vDy.x ) < 0.002 * vRate.x;
+		bool bExact = bStraight && max( vOff.x, vOff.y ) < vStep && ( nStep == 30 || ( nStep >= 10 && nStep <= 20 ) );
 		int nPicture = bExact && nStep < 30 ? nStep - 10 : HD_FONT_BASE;
+		int4 vRect = HdFontWord( _Font_, nEntry );
 		int4 vA = HdFontWord( _Font_, nEntry + 1 + 2 * nPicture );
 		int4 vB = HdFontWord( _Font_, nEntry + 2 + 2 * nPicture );
-		if ( bExact && vB.w == 0 )							// rare glyphs have the large picture only
+		[branch] if ( bExact && vB.w == 0 )							// rare glyphs have the large picture only
 		{
 			bExact = false;
 			vA = HdFontWord( _Font_, nEntry + 1 + 2 * HD_FONT_BASE );
 			vB = HdFontWord( _Font_, nEntry + 2 + 2 * HD_FONT_BASE );
 		}
+		float2 vPen = vUV * vPage - float2( vCell ) * vPitch + float2( vRect.x - 128, 128 - vRect.y );		// units from the pen, down from the baseline
 		int nFirst = vA.x + vA.y * 256 + vA.z * 65536;
 		int2 vSize = int2( vA.w, vB.x );
 		int2 vFrom = int2( vB.y - 128, 128 - vB.z );		// first column and row, counted from the pen and the baseline
 
-		if ( bExact )
+		[branch] if ( bExact )
 		{
 			// The place of pen and baseline on the screen is rounded once, then pixels are counted from there: no row or column of
 			// a glyph can appear twice or get lost, and all glyphs of a line stand on the same row.
@@ -153,18 +158,97 @@ Code
 		float vSmall = saturate( max( vRate.x, vRate.y ) * 2.5 - 2.5 );		// 0 from 1x up, 1 from 0.7x down
 		float2 vTexel = vPen * 3.0 - float2( vFrom ) - 0.5;
 		float4 vSum = float4( 0, 0, 0, 0 );
-		[loop] for ( int i = 0; i < 6; ++i )
+		// The taps lie on a straight grid, so most texels would be read many times: add up the weights per column and per row first.
+		// A text that is turned (names of empires on the galaxy map) has them for each texel, and only a tiny one needs the taps one by one.
+		float vWide = vDx.x * 3.0 * ( 1.0 - 0.34 * vSmall );
+		float2 vReach = float2( abs( vWide ), abs( vDy.y ) * 1.125 ) + 1.0;
+		int2 vLo = max( int2( ceil( vTexel - vReach ) ), int2( 0, 0 ) );
+		int2 vHi = min( int2( floor( vTexel + vReach ) ), vSize - 1 );
+		[branch] if ( bStraight && max( vRate.x, vRate.y ) < 3.5 )		// up to there a row has 16 columns at most; even smaller, the taps one by one are cheaper
 		{
-			[loop] for ( int j = 0; j < 4; ++j )
+			float vAcross[16];
+			[loop] for ( int k = 0; k <= vHi.x - vLo.x; ++k )
 			{
-				float2 q = vTexel + vDx * ( ( i * 1.2 - 3.0 ) * ( 1.0 - 0.34 * vSmall ) ) + vDy * ( j * 0.75 - 1.125 );
-				int2 n = int2( floor( q ) );
-				float2 f = q - float2( n );
-				float4 vTap = HdFontPixel( _Font_, nKind, nFirst, vSize, n ) * ( ( 1.0 - f.x ) * ( 1.0 - f.y ) )
-					+ HdFontPixel( _Font_, nKind, nFirst, vSize, n + int2( 1, 0 ) ) * ( f.x * ( 1.0 - f.y ) )
-					+ HdFontPixel( _Font_, nKind, nFirst, vSize, n + int2( 0, 1 ) ) * ( ( 1.0 - f.x ) * f.y )
-					+ HdFontPixel( _Font_, nKind, nFirst, vSize, n + int2( 1, 1 ) ) * ( f.x * f.y );
-				vSum += vTap * ( vWeight[ i < 3 ? 2 - i : i - 3 ] * 0.25 );
+				float x = float( vLo.x + k ) - vTexel.x;
+				float3 t = saturate( 1.0 - abs( x - vWide * float3( 0.2, 0.6, 1.0 ) ) ) + saturate( 1.0 - abs( x + vWide * float3( 0.2, 0.6, 1.0 ) ) );
+				vAcross[k] = dot( t, float3( vWeight[0], vWeight[1], vWeight[2] ) );
+			}
+			[loop] for ( int y = vLo.y; y <= vHi.y; ++y )
+			{
+				float vDown = dot( saturate( 1.0 - abs( float( y ) - vTexel.y - vDy.y * float4( -1.125, -0.375, 0.375, 1.125 ) ) ), float4( 0.25, 0.25, 0.25, 0.25 ) );
+				int n = y * vSize.x + vLo.x;
+				[branch] if ( nKind == 0 )		// eight texels in a word
+				{
+					uint3 w = uint3( HdFontBits( _Font_, nFirst + ( n >> 3 ) ), HdFontBits( _Font_, nFirst + ( n >> 3 ) + 1 ), n - vLo.x + vHi.x >> 3 > ( n >> 3 ) + 1 ? HdFontBits( _Font_, nFirst + ( n >> 3 ) + 2 ) : 0 );
+					int m = n & 7;
+					float vLine = 0;
+					[loop] for ( int j = 0; j <= vHi.x - vLo.x; ++j )
+					{
+						int q = m + j;
+						uint u = q < 8 ? w.x : q < 16 ? w.y : w.z;
+						vLine += float( u >> ( ( q & 7 ) * 4 ) & 15 ) * vAcross[j];
+					}
+					vSum.x += vLine * vDown / 15.0;
+				}
+				else
+				{
+					[loop] for ( int x = vLo.x; x <= vHi.x; ++x )
+						vSum += HdFontPixel( _Font_, nKind, nFirst, vSize, int2( x, y ) ) * ( vAcross[x - vLo.x] * vDown );
+				}
+			}
+		}
+		else
+		{
+			[branch] if ( max( vRate.x, vRate.y ) < 1.001 )
+			{
+				// Turned: the same weights, but along the two directions of the pixel. a, b: these directions, d: from the pixel to the texel
+				float2 a = vDx / vRate.x;
+				float2 b = vDy / vRate.y;
+				float vCross = 1.0 / max( abs( a.x * b.y - a.y * b.x ), 0.01 );
+				float3 m = vRate.x * float3( 0.6, 1.8, 3.0 );
+				float2 n = vRate.y * float2( 0.375, 1.125 );
+				float2 vEnd = float2( m.z + 1.0, n.y + 1.0 );
+				vReach = abs( a ) * vEnd.x + abs( b ) * vEnd.y;
+				vEnd /= vCross;
+				float vAll = 0;
+				[loop] for ( int y = int( ceil( vTexel.y - vReach.y ) ); y <= int( floor( vTexel.y + vReach.y ) ); ++y )
+				{
+					// the part of this row that has any weight
+					float2 d = float2( 0, float( y ) - vTexel.y );
+					float2 g = ( d.y * b.x + vEnd.x * float2( -1, 1 ) ) / ( abs( b.y ) < 0.0001 ? 0.0001 : b.y );
+					float2 h = ( d.y * a.x + vEnd.y * float2( -1, 1 ) ) / ( abs( a.y ) < 0.0001 ? 0.0001 : a.y );
+					int nFrom = int( ceil( vTexel.x + max( max( min( g.x, g.y ), min( h.x, h.y ) ), -vReach.x ) ) );
+					int nTo = int( floor( vTexel.x + min( min( max( g.x, g.y ), max( h.x, h.y ) ), vReach.x ) ) );
+					[loop] for ( int x = nFrom; x <= nTo; ++x )
+					{
+						d.x = float( x ) - vTexel.x;
+						float u = abs( d.x * b.y - d.y * b.x ) * vCross;
+						float v = abs( d.y * a.x - d.x * a.y ) * vCross;
+						float w = dot( saturate( 1.0 - abs( u - m ) ) + saturate( 1.0 - u - m ), float3( vWeight[0], vWeight[1], vWeight[2] ) )
+							* dot( saturate( 1.0 - abs( v - n ) ) + saturate( 1.0 - v - n ), float2( 0.25, 0.25 ) );
+						vAll += w;
+						vSum += HdFontPixel( _Font_, nKind, nFirst, vSize, int2( x, y ) ) * w;
+					}
+				}
+				vSum /= max( vAll, 0.0001 );
+			}
+			else
+			{
+				// tiny
+				[loop] for ( int i = 0; i < 6; ++i )
+				{
+					[loop] for ( int j = 0; j < 4; ++j )
+					{
+						float2 q = vTexel + vDx * ( ( i * 1.2 - 3.0 ) * ( 1.0 - 0.34 * vSmall ) ) + vDy * ( j * 0.75 - 1.125 );
+						int2 n = int2( floor( q ) );
+						float2 f = q - float2( n );
+						float4 vTap = HdFontPixel( _Font_, nKind, nFirst, vSize, n ) * ( ( 1.0 - f.x ) * ( 1.0 - f.y ) )
+							+ HdFontPixel( _Font_, nKind, nFirst, vSize, n + int2( 1, 0 ) ) * ( f.x * ( 1.0 - f.y ) )
+							+ HdFontPixel( _Font_, nKind, nFirst, vSize, n + int2( 0, 1 ) ) * ( ( 1.0 - f.x ) * f.y )
+							+ HdFontPixel( _Font_, nKind, nFirst, vSize, n + int2( 1, 1 ) ) * ( f.x * f.y );
+						vSum += vTap * ( vWeight[ i < 3 ? 2 - i : i - 3 ] * 0.25 );
+					}
+				}
 			}
 		}
 		if ( nKind < 2 )
@@ -178,16 +262,17 @@ Code
 
 	float4 HdFontTextureSample( in sampler2D _FontTexture_, float2 vTexCoord, float2 vPos, float2 vReal )
 	{
-	    float4 OutColor = tex2D( _FontTexture_, vTexCoord );
 	#ifdef PDX_DIRECTX_11
 		// Whatever has no page of ours is treated like the sprites: the small pictures inside a text, such as those of the resources,
 		// which are drawn by this shader as well, and the glyphs of all other fonts.
-		float4 vHd;
-		float4 vBig;
-		bool bHd = HdFontSample( _FontTexture_, vTexCoord, vPos, vReal, vHd );
-		bool bBig = HdHidden( _FontTexture_, vTexCoord, float2( 0, 0 ), bHd, vBig );
-		float4 vOther = HdSpriteUnless( _FontTexture_, vTexCoord, float2( 0, 0 ), bHd || bBig );
-		OutColor = bHd ? vHd : bBig ? vBig : vOther;
+		float4 OutColor;
+		float2 vDx = ddx( vTexCoord );
+		float2 vDy = ddy( vTexCoord );
+		bool bHd = HdFontSample( _FontTexture_, vTexCoord, vDx, vDy, vPos, vReal, OutColor );
+		[branch] if ( !bHd )
+			OutColor = HdDraw( _FontTexture_, _FontTexture_._Texture.SampleGrad( _FontTexture_._Sampler, vTexCoord, vDx, vDy ), vTexCoord, float2( 0, 0 ), vDx, vDy, float2( 0, 0 ), true );
+	#else
+	    float4 OutColor = tex2D( _FontTexture_, vTexCoord );
 	#endif
 		OutColor.rgb += _TextColorAdd_.rgb;
 		return OutColor;

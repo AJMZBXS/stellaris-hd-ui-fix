@@ -5,7 +5,7 @@
   python tools/test/icons.py 图.png 放大倍数 worst [从第几个] [几个]   按误差从大到小看，检查有没有画错。数据来自 assets/icons/report.txt
 
 每个图标按 1.8 倍界面缩放的实际大小画，再整体放大几倍方便看。
-“着色器放大”是 src/gfx/FX/hd_sprite.fxh 里 HdSpriteUnless 的逐步复刻，改了着色器要一起改这里的 shader()。"""
+“着色器放大”是 src/gfx/FX/hd_sprite.fxh 里 HdEnlarge 的逐步复刻，改了着色器要一起改这里的 shader()。"""
 import os, sys
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE)); sys.path[:0] = [HERE, os.path.join(ROOT, 'tools')]
@@ -26,7 +26,7 @@ def smooth(a, b, x): t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2
 
 
 def shader(a, H, W, s, sharp=.35, cubic=.5):
-    """hd_sprite.fxh 的 HdSpriteUnless"""
+    """hd_sprite.fxh 的 HdEnlarge。周围四个点差不多的地方，着色器直接用普通采样"""
     tex, fx, fy = grid(np.concatenate([a[..., :3] * a[..., 3:], a[..., 3:]], 2), H, W, s); K = np.array([.5, 1, .5, .7])
     T = {(i, j): tex(i, j) for j in range(-1, 3) for i in range(-1, 3)}; L = {k: v @ K for k, v in T.items()}; dx = dy = edge = jx = jy = jz = 0
     for ox, oy, w in ((0, 0, (1 - fx) * (1 - fy)), (1, 0, fx * (1 - fy)), (0, 1, (1 - fx) * fy), (1, 1, fx * fy)):
@@ -48,7 +48,9 @@ def shader(a, H, W, s, sharp=.35, cubic=.5):
     share = np.clip(np.where(d > 0, hi - c, c - lo) / np.maximum(abs(d), .0005), 0, 1); w = abs(d) * K
     c = np.clip(np.clip(c + d * ((share * w).sum(2) / np.maximum(w.sum(2), 1e-6))[..., None], lo - .02, hi + .02), 0, 1); a0, a1 = np.ones(c.shape[:2] + (3,)), np.zeros(c.shape[:2] + (3,))
     for t in near: ok = t[..., 3:] > .02; v = t[..., :3] / np.maximum(t[..., 3:], .02); a0, a1 = np.where(ok, np.minimum(a0, v), a0), np.where(ok, np.maximum(a1, v), a1)
-    return np.concatenate([np.clip(c[..., :3], np.minimum(a0, a1) * c[..., 3:], a1 * c[..., 3:]), c[..., 3:]], 2)
+    c = np.concatenate([np.clip(c[..., :3], np.minimum(a0, a1) * c[..., 3:], a1 * c[..., 3:]), c[..., 3:]], 2)
+    plain = sum(t * w[..., None] for t, w in zip(near, ((1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy)))
+    return np.where((hi - lo).max(2, keepdims=True) <= .03, plain, c)
 
 
 def text(im, x, y, t, px):

@@ -26,11 +26,11 @@ include = lambda s: one(r'(Includes\s*=\s*\{[^}]*?)\s*\}', r'\1\r\n\t"hd_sprite.
 
 
 def flag(src):
-    """flag_sprite.shader：旗帜的外框、遮罩和底纹被放大时用 HdSprite，徽记用 HdEmblem。取徽记的一句要挪到 if 外面，里面不能求导数"""
+    """flag_sprite.shader：旗帜的外框被放大时用 HdSprite，遮罩和底纹用 HdPicture（没有藏大图，编译快得多），徽记用 HdEmblem。取徽记的一句要挪到 if 外面，里面不能求导数"""
     s = one(r'float4\s+AddFrame\(\s*float4\s+vColor\s*,\s*float2\s+vUV\s*\)', 'float4 AddFrame( float4 vColor, float2 vUV, float2 vLocal )', include(src))
     s = one(r'tex2D\(\s*FrameTexture\s*,\s*vUV\s*\)', 'HdSprite( FrameTexture, vUV, vLocal )', s)
     s = one(r'AddFrame\(\s*vColor\s*,\s*v\.vTexCoord\s*\)', 'AddFrame( vColor, v.vTexCoord, v.vFullTexCoord )', s, 4)
-    s = one(r'tex2D\(\s*(MaskingTexture|BackgroundTexture)\s*,\s*(\w+)\s*\)', r'HdSprite( \1, \2, \2 )', s, 2)
+    s = one(r'tex2D\(\s*(MaskingTexture|BackgroundTexture)\s*,\s*(\w+)\s*\)', r'HdPicture( \1, \2 )', s, 2)
     s = one(r'float4\s+vSymbol\s*=\s*tex2D\(\s*SymbolTexture\s*,\s*vSymbolUV\s*\);\s*', '', s)
     return one(r'(float2\s+vSymbolUV\s*=[^;]*;)', r'\1\r\n\t\t\tfloat4 vSymbol = HdEmblem( SymbolTexture, vSymbolUV );', s)
 
@@ -125,12 +125,12 @@ def canvas(src, size):
 
 
 def display(src):
-    """放大过的画布用的着色器，原版 buttonstate_rendertarget 的一份：贴图坐标一律取整张画布，画布比屏幕上小时用 HdSprite 的放大算法。
+    """放大过的画布用的着色器，原版 buttonstate_rendertarget 的一份：贴图坐标一律取整张画布，画布比屏幕上小时用同样的放大算法（HdPicture，画布里不会藏大图）。
     不能加原版的 Offset（第几帧）：写了 upper_left 的精灵，引擎没有给它赋初值，偶尔是非数字，整块画面就只剩左上角那个点的颜色，直到重启游戏。画布只有一帧，用不着它。
     另起名字，别的模组改了原版那个也不影响"""
     s = one(r'Out\.vTexCoord\s*=\s*v\.vTexCoord\s*;', 'Out.vTexCoord = saturate( v.vTexCoord * 1000.0 );', include(src))
     s = one(r'[ \t]*Out\.vTexCoord\s*\+=\s*Offset\s*;[^\n]*\n', '', s)
-    return one(r'tex2D\(\s*MapTexture\s*,\s*v\.vTexCoord\s*\)', 'HdSpriteUnless( MapTexture, v.vTexCoord, v.vTexCoord, false )', s, 2)
+    return one(r'tex2D\(\s*MapTexture\s*,\s*v\.vTexCoord\s*\)', 'HdPicture( MapTexture, v.vTexCoord )', s, 2)
 
 
 def types(sources, size):

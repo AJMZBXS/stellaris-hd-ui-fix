@@ -1,5 +1,21 @@
-Noto Sans CJK SC Regular, Noto Sans CJK SC Medium
+Noto Sans CJK SC Regular, Noto Sans CJK SC Medium, Noto Sans CJK SC DemiLight
 Copyright © 2014, 2015 Adobe Systems Incorporated (http://www.adobe.com/).
+
+Noto Sans JP Regular, Noto Sans JP Medium
+© 2014-2020 Adobe (http://www.adobe.com/).
+Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'
+
+Rounded Mgen+ 1c medium
+© 2015 自家製フォント工房 (http://jikasei.me/)
+[Source Han Sans]
+Copyright © 2014, 2015 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name 'Source'.
+Source is a trademark of Adobe Systems Incorporated in the United States and/or other countries.
+[M+ OUTLINE FONTS]
+Copyright(c) 2015 M+ FONTS PROJECT
+
+Source Han Serif CN Medium, Source Han Serif CN Bold, Source Han Serif CN Heavy
+Copyright © 2017 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name 'Source'.
+Source is a trademark of Adobe Systems Incorporated in the United States and/or other countries.
 
 Noto Sans Regular
 Copyright 2012 Google Inc. All Rights Reserved.
