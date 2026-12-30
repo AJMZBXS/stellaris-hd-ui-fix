@@ -53,6 +53,7 @@ Pick one of the two, don't install both.
 
 - **UI Overhaul Dynamic**: supported. In your playset, HD UI Fix has to be **above** it.
 - **Dark Blue UI Remake**: ~~you can use them together, but for now most of the text probably won't get sharper. I'll look into supporting it later.~~ Supported since v0.6.0. In your playset, HD UI Fix has to be **above** it. The fonts are Dark Blue's own, just sharper.
+- **Other mods that change the interface or icons**: just put HD UI Fix at the **very top** of your playset. If the order is wrong, icons end up out of place or only an empty frame is left, for example with "! Immersive Stellaris Collection !".
 - You can add or remove the mod at any time. It shouldn't damage your saves (disclaimer: I can't promise nothing will go wrong).
 
 ## Extras (need a separate DLL, optional)
